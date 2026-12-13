@@ -1,0 +1,29 @@
+
+COM 316 · BRT Headway Controller — test cases
+────────────────────────────────────────────────────────────
+PASS  T01  KB has ≥ 25 rules, unique ids, CF within [-1,1]  → 33 rules
+PASS  T02  KB mixes rule kinds: default, derive, override, action, safety  → default,derive,override,action,safety
+PASS  T03  Triangular membership: peak = 1, feet = 0
+PASS  T04  Trapezoid shoulders: left & right edges stay 1
+PASS  T05  CF combination: 0.8 ⊕ 0.6 = 0.92; opposite signs reduce
+PASS  T06  Linear regression test R² ≥ 0.90 and MAE ≤ 4 s  → R²=0.975 MAE=2.49s
+PASS  T07  Learned coefficients ≈ ground truth (waiting 0.8, load 0.2, rush 9)  → w=0.80 l=0.20 r=9.1
+PASS  T08  Bucket confusion accuracy (short/normal/long) ≥ 85 %  → 93.3%
+PASS  T09  Two rules support "bunched": CFs combine (R03 ⊕ R04)  → bunched CF=0.92
+PASS  T10  Default belief on_schedule asserted for a healthy bus (non-monotonic default)  → {"name":"on_schedule","cf":0.6,"isDefault":true}
+PASS  T11  Belief revision across ticks: on_schedule defeated when bunching appears  → on_schedule revised → retracted by R07
+PASS  T12  Truth maintenance: retracting a premise withdraws its conclusions + proposals  → ASSERT,ASSERT,PROPOSE,BLOCK,RETRACT,CASCADE,WITHDRAWN
+PASS  T13  Chaining depth 3: slow_station → fleet_request_support → INJECT (R12,R13,R30)  → bus:R12,R13,R24 fleet:R02,R30,R33
+PASS  T14  Safety veto: nearly full bus is never held (R25 beats R15)  → [{"type":"HOLD","rule":"R15","by":"R25","byPriority":1}]
+PASS  T15  Priority: platoon HOLD 60 (R18, P2) beats ordinary HOLD (P3)  → {"type":"HOLD","busId":1,"sec":60,"rule":"R18"}
+PASS  T16  Fusion: ML "long stop ahead" changes the decision (R26 blocks the hold)  → quiet:HOLD  crowded(ML dwell 73.77s): no hold
+PASS  T17  Do not skip a crowd when the bus has room (R24 vetoes SKIP)  → [{"type":"SKIP","rule":"R22","by":"R24","byPriority":1}]
+PASS  T18  Lagging full bus → SKIP (R20)  → {"type":"SKIP","busId":1,"rule":"R20"}
+PASS  T19  CSP C2: no third concurrent hold
+PASS  T20  CSP C3: refuse to hold when follower gap < 40 s
+PASS  T21  INJECT on severe gap; blocked with no spares (R32); cooldown C6  → inject:true noSpares:blocked cooldown:blocked
+PASS  T22  Engine output is plain data (safe for postMessage / structuredClone)
+PASS  T23  Engine reads ONLY the snapshot (no DOM / A-Frame references)
+PASS  T24  Closed loop (3 seeds, faults injected): AI ON gives more even headways than OFF  → OFF 1.23 → ON 0.63 | OFF 1.19 → ON 0.60 | OFF 1.09 → ON 0.73
+────────────────────────────────────────────────────────────
+24 passed, 0 failed

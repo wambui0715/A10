@@ -1,0 +1,248 @@
+{
+  "meta": {
+    "name": "Nairobi BRT Headway Controller — Knowledge Base",
+    "version": "1.0",
+    "note": "Edit numbers here during the viva (CF, priority, hold seconds, fuzzy shapes, ML hyper-parameters). Reload the page to apply."
+  },
+
+  "ml": { "nSamples": 2000, "seed": 42, "ridge": 0.001, "testSplit": 0.2 },
+
+  "thresholds": { "alpha_cut": 0.2, "action_min": 0.3, "veto_min": 0.3, "retract_min": 0.4 },
+
+  "constraints": {
+    "max_hold_s": 60,
+    "max_concurrent_holds": 2,
+    "max_concurrent_skips": 2,
+    "min_follower_headway_s": 40,
+    "max_active_spares": 2,
+    "inject_cooldown_s": 120,
+    "decision_window_s": 45
+  },
+
+  "variables": {
+    "headway_front": { "unit": "s", "sets": {
+      "short":     { "type": "trap", "p": [0, 0, 70, 130] },
+      "ok":        { "type": "tri",  "p": [70, 180, 290] },
+      "long":      { "type": "trap", "p": [240, 320, 400, 480] },
+      "very_long": { "type": "trap", "p": [420, 520, 3000, 3000] } } },
+    "headway_back": { "same_as": "headway_front" },
+    "max_gap":      { "same_as": "headway_front" },
+    "crowd": { "unit": "pax", "sets": {
+      "low":    { "type": "trap", "p": [0, 0, 8, 20] },
+      "medium": { "type": "tri",  "p": [12, 28, 48] },
+      "high":   { "type": "trap", "p": [38, 55, 300, 300] } } },
+    "max_crowd":    { "same_as": "crowd" },
+    "load": { "unit": "%", "sets": {
+      "low":    { "type": "trap", "p": [0, 0, 25, 45] },
+      "medium": { "type": "tri",  "p": [30, 55, 80] },
+      "high":   { "type": "trap", "p": [65, 85, 100, 100] } } },
+    "pred_dwell": { "unit": "s", "sets": {
+      "short":  { "type": "trap", "p": [0, 0, 25, 40] },
+      "normal": { "type": "tri",  "p": [30, 45, 65] },
+      "long":   { "type": "trap", "p": [55, 75, 300, 300] } } },
+    "traffic": { "unit": "index", "sets": {
+      "low":    { "type": "trap", "p": [0, 0, 0.2, 0.45] },
+      "medium": { "type": "tri",  "p": [0.3, 0.55, 0.8] },
+      "high":   { "type": "trap", "p": [0.6, 0.85, 1, 1] } } }
+  },
+
+  "rules": [
+    { "id": "R01", "scope": "bus", "kind": "default", "priority": 5, "cf": 0.60,
+      "name": "Assume bus is on schedule",
+      "if": [ {"var":"headway_front","is":"ok"}, {"var":"headway_back","is":"ok"} ],
+      "then": {"assert":"on_schedule"},
+      "why": "Default (non-monotonic): until evidence says otherwise, a bus with normal gaps both sides is on schedule." },
+
+    { "id": "R02", "scope": "fleet", "kind": "default", "priority": 5, "cf": 0.60,
+      "name": "Assume service is normal",
+      "if": [ {"var":"max_gap","is":"ok"} ],
+      "then": {"assert":"service_normal"},
+      "why": "Default: if the biggest gap in the fleet is normal, assume the whole corridor is fine." },
+
+    { "id": "R03", "scope": "bus", "kind": "derive", "priority": 4, "cf": 0.80,
+      "name": "Bus too close to leader = bunched",
+      "if": [ {"var":"headway_front","is":"short"} ],
+      "then": {"assert":"bunched"},
+      "why": "A short gap to the bus ahead is the definition of bus bunching." },
+
+    { "id": "R04", "scope": "bus", "kind": "derive", "priority": 4, "cf": 0.60,
+      "name": "Close to leader and ML says short stop = bunched",
+      "if": [ {"var":"headway_front","is":"short"}, {"var":"pred_dwell","is":"short"} ],
+      "then": {"assert":"bunched"},
+      "why": "ML predicts a quick stop, so the bus will tail-gate its leader. Second support for 'bunched' (CFs combine)." },
+
+    { "id": "R05", "scope": "bus", "kind": "derive", "priority": 4, "cf": 0.80,
+      "name": "Big gap ahead + follower close = lagging",
+      "if": [ {"var":"headway_back","is":"short"}, {"var":"headway_front","is":"long"} ],
+      "then": {"assert":"lagging"},
+      "why": "The bus fell behind its leader and is being pressed by the bus behind." },
+
+    { "id": "R06", "scope": "bus", "kind": "derive", "priority": 4, "cf": 0.55,
+      "name": "Big gap ahead + full bus = lagging",
+      "if": [ {"var":"headway_front","is":"long"}, {"var":"load","is":"high"} ],
+      "then": {"assert":"lagging"},
+      "why": "A very full bus loads slowly and keeps losing ground." },
+
+    { "id": "R07", "scope": "bus", "kind": "override", "priority": 3, "cf": 0.90,
+      "name": "Bunching defeats the on-schedule assumption",
+      "if": [ {"fact":"bunched"} ],
+      "then": {"retract":"on_schedule"},
+      "why": "Belief revision: new evidence (bunching) invalidates the default belief; anything built on it is withdrawn too." },
+
+    { "id": "R08", "scope": "bus", "kind": "override", "priority": 3, "cf": 0.90,
+      "name": "Lagging defeats the on-schedule assumption",
+      "if": [ {"fact":"lagging"} ],
+      "then": {"retract":"on_schedule"},
+      "why": "Belief revision: a lagging bus is not on schedule." },
+
+    { "id": "R09", "scope": "fleet", "kind": "override", "priority": 3, "cf": 0.90,
+      "name": "Wide gap defeats 'service normal'",
+      "if": [ {"var":"max_gap","is":"long"} ],
+      "then": {"retract":"service_normal"},
+      "why": "A long gap somewhere in the corridor means service is no longer normal." },
+
+    { "id": "R10", "scope": "fleet", "kind": "override", "priority": 3, "cf": 0.95,
+      "name": "Severe gap defeats 'service normal'",
+      "if": [ {"var":"max_gap","is":"very_long"} ],
+      "then": {"retract":"service_normal"},
+      "why": "A severe gap definitely means service is not normal." },
+
+    { "id": "R11", "scope": "bus", "kind": "derive", "priority": 5, "cf": 0.70,
+      "name": "On schedule means normal release",
+      "if": [ {"fact":"on_schedule"} ],
+      "then": {"assert":"release_normal"},
+      "why": "Depends on the default belief: if on_schedule is retracted this conclusion is withdrawn automatically." },
+
+    { "id": "R12", "scope": "bus", "kind": "derive", "priority": 4, "cf": 0.70,
+      "name": "Crowd + long predicted stop = slow station",
+      "if": [ {"var":"pred_dwell","is":"long"}, {"var":"crowd","is":"high"} ],
+      "then": {"assert":"slow_station"},
+      "why": "ML expects a long stop at a crowded station." },
+
+    { "id": "R13", "scope": "bus", "kind": "derive", "priority": 3, "cf": 0.70,
+      "name": "Slow station + follower close = ask for support",
+      "if": [ {"fact":"slow_station"}, {"var":"headway_back","is":"short"} ],
+      "then": {"assert":"fleet_request_support"},
+      "why": "A slow stop with a bus right behind will cause a pile-up; escalate to the fleet level." },
+
+    { "id": "R14", "scope": "bus", "kind": "derive", "priority": 3, "cf": 0.85,
+      "name": "Close ahead and behind = platoon",
+      "if": [ {"var":"headway_front","is":"short"}, {"var":"headway_back","is":"short"} ],
+      "then": {"assert":"platoon"},
+      "why": "Three buses in a convoy: the middle one is the problem." },
+
+    { "id": "R15", "scope": "bus", "kind": "action", "priority": 3, "cf": 0.80,
+      "name": "Bunched at crowded station: hold 45 s",
+      "if": [ {"fact":"bunched"}, {"var":"crowd","is":"high"} ],
+      "then": {"action":"HOLD","sec":45},
+      "why": "Holding at a crowded station spaces the buses AND lets more people board." },
+
+    { "id": "R16", "scope": "bus", "kind": "action", "priority": 3, "cf": 0.70,
+      "name": "Bunched at medium crowd: hold 30 s",
+      "if": [ {"fact":"bunched"}, {"var":"crowd","is":"medium"} ],
+      "then": {"action":"HOLD","sec":30},
+      "why": "Moderate crowd, moderate hold." },
+
+    { "id": "R17", "scope": "bus", "kind": "action", "priority": 3, "cf": 0.65,
+      "name": "Bunched, quiet station, short stop: hold 20 s",
+      "if": [ {"fact":"bunched"}, {"var":"crowd","is":"low"}, {"var":"pred_dwell","is":"short"} ],
+      "then": {"action":"HOLD","sec":20},
+      "why": "Nobody to board, so the natural stop is too short to open the gap; add a small hold." },
+
+    { "id": "R18", "scope": "bus", "kind": "action", "priority": 2, "cf": 0.85,
+      "name": "Platoon: hold 60 s",
+      "if": [ {"fact":"platoon"} ],
+      "then": {"action":"HOLD","sec":60},
+      "why": "A convoy needs the strongest correction; higher priority (2) beats ordinary holds (3)." },
+
+    { "id": "R19", "scope": "bus", "kind": "action", "priority": 3, "cf": 0.70,
+      "name": "Bunched in heavy traffic: gentle hold 20 s",
+      "if": [ {"fact":"bunched"}, {"var":"traffic","is":"high"} ],
+      "then": {"action":"HOLD","sec":20},
+      "why": "In heavy traffic buses are already slow; a long hold would add congestion." },
+
+    { "id": "R20", "scope": "bus", "kind": "action", "priority": 3, "cf": 0.80,
+      "name": "Lagging and full: skip next station",
+      "if": [ {"fact":"lagging"}, {"var":"load","is":"high"} ],
+      "then": {"action":"SKIP"},
+      "why": "A nearly full bus cannot take more passengers anyway; skipping lets it close the gap." },
+
+    { "id": "R21", "scope": "bus", "kind": "action", "priority": 3, "cf": 0.55,
+      "name": "Big gap, quiet station: skip",
+      "if": [ {"var":"headway_front","is":"long"}, {"var":"crowd","is":"low"}, {"var":"load","is":"medium"} ],
+      "then": {"action":"SKIP"},
+      "why": "Few people waiting; skipping costs little and saves time." },
+
+    { "id": "R22", "scope": "bus", "kind": "action", "priority": 3, "cf": 0.60,
+      "name": "Lagging in heavy traffic: skip",
+      "if": [ {"fact":"lagging"}, {"var":"traffic","is":"high"} ],
+      "then": {"action":"SKIP"},
+      "why": "Heavy traffic is making the bus fall behind; express to recover." },
+
+    { "id": "R23", "scope": "bus", "kind": "action", "priority": 5, "cf": 0.70,
+      "name": "On schedule: release normally",
+      "if": [ {"fact":"on_schedule"}, {"fact":"release_normal"} ],
+      "then": {"action":"RELEASE"},
+      "why": "No intervention needed. Disappears when on_schedule is retracted." },
+
+    { "id": "R24", "scope": "bus", "kind": "safety", "priority": 1, "cf": 0.95,
+      "name": "Never skip a crowd when there is room",
+      "if": [ {"var":"crowd","is":"high"}, {"var":"load","is":"low"} ],
+      "then": {"block":"SKIP"},
+      "why": "Safety/fairness: do not strand a big crowd when the bus is nearly empty." },
+
+    { "id": "R25", "scope": "bus", "kind": "safety", "priority": 1, "cf": 0.90,
+      "name": "Never hold a nearly full bus",
+      "if": [ {"var":"load","is":"high"} ],
+      "then": {"block":"HOLD"},
+      "why": "Safety/comfort: passengers already on board should not be kept waiting." },
+
+    { "id": "R26", "scope": "bus", "kind": "safety", "priority": 2, "cf": 0.80,
+      "name": "ML says long stop ahead: no extra hold",
+      "if": [ {"var":"pred_dwell","is":"long"}, {"var":"headway_front","is":"short"} ],
+      "then": {"block":"HOLD"},
+      "why": "ML evidence: the natural long stop already opens the gap, so an extra hold would over-correct." },
+
+    { "id": "R27", "scope": "bus", "kind": "safety", "priority": 2, "cf": 0.70,
+      "name": "Do not skip waiting passengers when seats are free",
+      "if": [ {"var":"crowd","is":"medium"}, {"var":"load","is":"low"} ],
+      "then": {"block":"SKIP"},
+      "why": "Skipping would leave a medium crowd waiting while the bus has space." },
+
+    { "id": "R28", "scope": "fleet", "kind": "action", "priority": 2, "cf": 0.85,
+      "name": "Severe gap: inject spare bus",
+      "if": [ {"var":"max_gap","is":"very_long"}, {"num":"spares","op":">=","value":1} ],
+      "then": {"action":"INJECT"},
+      "why": "A severe hole in the service is filled from the depot." },
+
+    { "id": "R29", "scope": "fleet", "kind": "action", "priority": 3, "cf": 0.75,
+      "name": "Wide gap + crowd: inject spare bus",
+      "if": [ {"var":"max_gap","is":"long"}, {"var":"max_crowd","is":"high"}, {"num":"spares","op":">=","value":1} ],
+      "then": {"action":"INJECT"},
+      "why": "A wide gap AND a crowded platform justify a spare bus." },
+
+    { "id": "R30", "scope": "fleet", "kind": "action", "priority": 3, "cf": 0.70,
+      "name": "Support requested: inject spare bus",
+      "if": [ {"fact":"fleet_request_support"}, {"num":"spares","op":">=","value":1} ],
+      "then": {"action":"INJECT"},
+      "why": "Chain: slow_station → request_support → INJECT (3 inference steps)." },
+
+    { "id": "R31", "scope": "fleet", "kind": "action", "priority": 4, "cf": 0.60,
+      "name": "Crowded platform, light traffic: inject spare bus",
+      "if": [ {"var":"max_crowd","is":"high"}, {"var":"traffic","is":"low"}, {"num":"spares","op":">=","value":1} ],
+      "then": {"action":"INJECT"},
+      "why": "Roads are clear, so an extra bus will reach the crowd quickly." },
+
+    { "id": "R32", "scope": "fleet", "kind": "safety", "priority": 1, "cf": 1.00,
+      "name": "No spare bus in depot: cannot inject",
+      "if": [ {"num":"spares","op":"<","value":1} ],
+      "then": {"block":"INJECT"},
+      "why": "Resource constraint expressed as a rule." },
+
+    { "id": "R33", "scope": "fleet", "kind": "action", "priority": 5, "cf": 0.60,
+      "name": "Service normal: no fleet action",
+      "if": [ {"fact":"service_normal"} ],
+      "then": {"action":"RELEASE"},
+      "why": "Withdrawn automatically when 'service_normal' is retracted by R09/R10." }
+  ]
+}

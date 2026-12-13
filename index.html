@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Nairobi BRT Headway Controller — COM 316</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- A-Frame from CDN; if offline, falls back to vendor/aframe.min.js (download it once). -->
+  <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
+  <script>window.AFRAME || document.write('<script src="vendor/aframe.min.js"><\/script>')</script>
+  <style>
+    :root { --ink:#e6edf3; --dim:#8da2b5; --panel:rgba(12,20,28,.88); --line:#27394a; --amber:#f2b134; --teal:#2fb5a0; --red:#ff7a64; }
+    html, body { margin:0; height:100%; background:#0a121a; font-family:"Segoe UI", system-ui, sans-serif; color:var(--ink); }
+    #ui { position:fixed; right:14px; top:14px; width:280px; padding:14px; background:var(--panel); border:1px solid var(--line);
+          border-radius:10px; z-index:10; font-size:14px; backdrop-filter: blur(4px); }
+    #ui h1 { font-size:16px; margin:0 0 2px; font-weight:650; }
+    #ui p { margin:0 0 10px; color:var(--dim); font-size:12.5px; line-height:1.4; }
+    #ui .row { display:flex; gap:6px; margin-bottom:6px; }
+    #ui button { flex:1; padding:8px 6px; background:#17283a; color:var(--ink); border:1px solid var(--line); border-radius:7px;
+                 font:inherit; font-size:13px; cursor:pointer; }
+    #ui button:hover { background:#1f364d; }
+    #ui button:focus-visible, #ui input:focus-visible { outline:2px solid var(--amber); outline-offset:2px; }
+    #ui button.fault { border-color:#6b3a33; }
+    #ui button.fault:hover { background:#3a211e; }
+    #ui button.on { background:#12403a; border-color:var(--teal); }
+    #ui label { display:flex; justify-content:space-between; font-size:12.5px; color:var(--dim); margin:8px 0 2px; }
+    #ui input[type=range] { width:100%; accent-color:var(--amber); }
+    #readout { margin-top:10px; font:12px Consolas, Menlo, monospace; color:var(--dim); }
+    #status { font:12px Consolas, Menlo, monospace; color:var(--teal); margin-top:4px; }
+    #hint { position:fixed; left:14px; bottom:14px; max-width:360px; padding:10px 12px; background:var(--panel); border:1px solid var(--line);
+            border-radius:10px; z-index:10; font-size:12.5px; line-height:1.5; color:var(--dim); }
+    #hint b { color:var(--ink); font-weight:600; }
+    body.reading #ui, body.reading #hint { opacity:0; pointer-events:none; }
+    #noscript { position:fixed; inset:0; display:none; place-items:center; background:#0a121a; z-index:20; text-align:center; padding:30px; }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <h1>BRT headway controller</h1>
+    <p>Break the corridor, then watch the AI repair it. Click a bus to explain its decision.</p>
+    <div class="row"><button id="btn-bunch" class="fault">Force bunching</button><button id="btn-convoy" class="fault">Make convoy</button></div>
+    <div class="row"><button id="btn-break" class="fault">Break down a bus</button><button id="btn-rush">Rush hour: OFF</button></div>
+    <div class="row"><button id="btn-ctrl" class="on">AI controller: ON</button><button id="btn-pause">Pause (Space)</button></div>
+    <div class="row"><button id="btn-read">Read the board (H)</button><button id="btn-auto">Auto-select bus</button></div>
+    <label><span>Traffic</span><span id="lbl-traffic">0.30</span></label>
+    <input id="rng-traffic" type="range" min="0" max="100" value="30">
+    <label><span>Simulation speed</span><span id="lbl-speed">6×</span></label>
+    <input id="rng-speed" type="range" min="1" max="15" value="6">
+    <div class="row" style="margin-top:10px"><button id="btn-reset">Reset corridor</button></div>
+    <div id="readout">starting…</div>
+    <div id="status">loading…</div>
+  </div>
+
+  <div id="hint">
+    <b>Move:</b> W A S D · <b>Look:</b> drag the mouse · <b>Select:</b> click a bus<br>
+    <b>Board too small?</b> press H to read it up close (H again to return).<br>
+    <b>Tip:</b> turn the AI controller OFF, make a convoy, and compare the evenness number with it ON.
+  </div>
+
+  <div id="noscript"><div><h2>A-Frame did not load</h2><p>Connect to the internet once, or save aframe.min.js into the vendor/ folder.<br>Also open this page through Live Server (http://), not by double-clicking.</p></div></div>
+  <script>if (!window.AFRAME) document.getElementById('noscript').style.display = 'grid';</script>
+
+  <a-scene background="color: #0a121a" renderer="antialias: true" vr-mode-ui="enabled: false"
+           loading-screen="enabled: false" cursor="rayOrigin: mouse" raycaster="objects: .clickable">
+    <a-entity light="type: ambient; color: #9fb4c8; intensity: 0.85"></a-entity>
+    <a-entity light="type: directional; color: #ffffff; intensity: 1.0" position="-6 14 9"></a-entity>
+    <a-entity position="-4 12 24" rotation="-20 0 0">
+      <a-entity camera="fov: 72" look-controls wasd-controls="acceleration: 40"></a-entity>
+    </a-entity>
+  </a-scene>
+
+  <!-- ES modules: registers the A-Frame components and creates the world -->
+  <script type="module" src="src/components.js"></script>
+</body>
+</html>
